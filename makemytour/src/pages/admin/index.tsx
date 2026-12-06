@@ -18,7 +18,9 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  
 } from "@/components/ui/table";
+
 
 import { Textarea } from "@/components/ui/textarea";
 import FlightList from "@/components/Flights/Flightlist";
@@ -28,8 +30,15 @@ import {
   editflight,
   edithotel,
   getuserbyemail,
+  getPricingRules,
+  addPricingRule,
+  updatePricingRule,
+  getPriceHistory,
+  getAllRefunds,
+  updateRefundStatus,
 } from "@/api";
 import HotelList from "@/components/Hotel/Hotel";
+import AdminReviewsModeration from "@/components/AdminReviewsModeration";
 const mockFlights = [
   {
     _id: "1",
@@ -317,7 +326,7 @@ function AddEditFlight({ flight }: { flight: Flight | null }) {
       });
     }
   }, [flight]);
-
+3
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
@@ -450,15 +459,147 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState("flights");
   const [selectedFlight, setSelectedFlight] = useState(null);
   const [selectedHotel, setSelectedHotel] = useState(null);
+  const [pricingRules, setPricingRules] = useState<any[]>([]);
+const [pricingType, setPricingType] = useState("FLIGHT");
+const [targetId, setTargetId] = useState("ALL");
+const [demandIncrease, setDemandIncrease] = useState(0);
+const [seasonalIncrease, setSeasonalIncrease] = useState(0);
+const [pricingReason, setPricingReason] = useState("");
+const [pricingLoading, setPricingLoading] = useState(false);
+const [historyType, setHistoryType] = useState("FLIGHT");
+const [historyTargetId, setHistoryTargetId] = useState("");
+const [priceHistory, setPriceHistory] = useState<any[]>([]);
+
+  // Task 3: Refund Management State
+  const [adminRefunds, setAdminRefunds] = useState<any[]>([]);
+  const [adminRefundFilter, setAdminRefundFilter] = useState("ALL");
+  const [adminRefundLoading, setAdminRefundLoading] = useState(false);
+
+  const fetchAdminRefunds = async (status = adminRefundFilter) => {
+    try {
+      setAdminRefundLoading(true);
+      const data = await getAllRefunds(status);
+      setAdminRefunds(data || []);
+    } catch (error) {
+      console.error("Error fetching refunds:", error);
+    } finally {
+      setAdminRefundLoading(false);
+    }
+  };
+
+  const handleUpdateRefundStatus = async (refundId: string, newStatus: string) => {
+    try {
+      setAdminRefundLoading(true);
+      await updateRefundStatus(refundId, newStatus);
+      await fetchAdminRefunds();
+      alert(`Refund status updated to ${newStatus}`);
+    } catch (error: any) {
+      console.error("Failed to update refund status:", error);
+      alert(`Failed to update status: ${error}`);
+    } finally {
+      setAdminRefundLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "refunds") {
+      fetchAdminRefunds();
+    }
+  }, [activeTab, adminRefundFilter]);
+const fetchPricingRules = async () => {
+  try {
+    const rules = await getPricingRules();
+    setPricingRules(rules);
+  } catch (error) {
+    console.error("Error fetching pricing rules:", error);
+  }
+};
+useEffect(() => {
+  fetchPricingRules();
+}, []);
+const fetchPriceHistory = async () => {
+  try {
+    if (!historyTargetId.trim()) {
+      alert("Please enter a Flight/Hotel ID");
+      return;
+    }
+
+    const history = await getPriceHistory(
+      historyType,
+      historyTargetId.trim()
+    );
+
+    setPriceHistory(history);
+  } catch (error) {
+    console.error("Error fetching price history:", error);
+    alert("Failed to fetch price history");
+  }
+};
+const handleAddPricingRule = async () => {
+  try {
+    setPricingLoading(true);
+
+    const newRule = {
+      type: pricingType,
+      targetId: targetId.trim() || "ALL",
+      demandIncreasePercent: demandIncrease,
+      seasonalIncreasePercent: seasonalIncrease,
+      active: true,
+      reason: pricingReason,
+    };
+
+    await addPricingRule(newRule);
+    await fetchPricingRules();
+
+    alert("Pricing rule added successfully!");
+
+    setTargetId("ALL");
+    setDemandIncrease(0);
+    setSeasonalIncrease(0);
+    setPricingReason("");
+  } catch (error) {
+    console.error("Error adding pricing rule:", error);
+    alert("Failed to add pricing rule. Please try again.");
+  } finally {
+    setPricingLoading(false);
+  }
+};
+
+
+const handleTogglePricingRule = async (rule: any) => {
+  try {
+    setPricingLoading(true);
+
+    await updatePricingRule(rule.id, !rule.active);
+
+    await fetchPricingRules();
+
+    alert(
+      !rule.active
+        ? "Pricing rule activated successfully!"
+        : "Pricing rule deactivated successfully!"
+    );
+  } catch (error) {
+    console.error("Error updating pricing rule:", error);
+    alert("Failed to update pricing rule.");
+  } finally {
+    setPricingLoading(false);
+  }
+};
+
+
 
   return (
     <div className="container mx-auto p-4 bg-white max-w-full">
       <h1 className="text-3xl font-bold mb-6 ">Admin Dashboard</h1>
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-3  text-black">
+        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1 h-auto text-black">
           <TabsTrigger value="flights">Flights</TabsTrigger>
           <TabsTrigger value="hotels">Hotels</TabsTrigger>
           <TabsTrigger value="users">Users</TabsTrigger>
+          <TabsTrigger value="pricing">Dynamic Pricing</TabsTrigger>
+          <TabsTrigger value="refunds">Refunds & Cancellations</TabsTrigger>
+          <TabsTrigger value="moderation">Review Moderation</TabsTrigger>
         </TabsList>
         <TabsContent value="flights">
           <Card>
@@ -492,6 +633,171 @@ export default function AdminDashboard() {
             </CardContent>
           </Card>
         </TabsContent>
+        <TabsContent value="pricing" className="space-y-4">
+  <Card>
+    <CardHeader>
+      <CardTitle>Dynamic Pricing Rules</CardTitle>
+      <CardDescription>
+        Manage demand-based and seasonal price increases for flights and hotels.
+      </CardDescription>
+    </CardHeader>
+
+    <CardContent className="space-y-4">
+  <div className="space-y-2">
+    <Label>Pricing Type</Label>
+    <select
+      className="w-full border rounded-md p-2"
+      value={pricingType}
+      onChange={(e) => setPricingType(e.target.value)}
+    >
+      <option value="FLIGHT">Flight</option>
+      <option value="HOTEL">Hotel</option>
+    </select>
+  </div>
+
+  <div className="space-y-2">
+    <Label>Target ID (ALL for every flight/hotel)</Label>
+    <Input
+      value={targetId}
+      onChange={(e) => setTargetId(e.target.value)}
+      placeholder="ALL"
+    />
+  </div>
+
+  <div className="space-y-2">
+    <Label>Demand Increase (%)</Label>
+    <Input
+      type="number"
+      min="0"
+      value={demandIncrease}
+      onChange={(e) => setDemandIncrease(Number(e.target.value))}
+    />
+  </div>
+
+  <div className="space-y-2">
+    <Label>Seasonal Increase (%)</Label>
+    <Input
+      type="number"
+      min="0"
+      value={seasonalIncrease}
+      onChange={(e) => setSeasonalIncrease(Number(e.target.value))}
+    />
+  </div>
+
+  <div className="space-y-2">
+    <Label>Reason</Label>
+    <Textarea
+      value={pricingReason}
+      onChange={(e) => setPricingReason(e.target.value)}
+      placeholder="Example: Holiday season"
+    />
+  </div>
+  <Button
+  onClick={handleAddPricingRule}
+  disabled={pricingLoading}
+  className="w-full"
+>
+  {pricingLoading ? "Saving..." : "Add Pricing Rule"}
+</Button>
+</CardContent>
+  </Card>
+  <Card>
+  <CardHeader>
+    <CardTitle>Saved Pricing Rules</CardTitle>
+  </CardHeader>
+
+  <CardContent>
+    {pricingRules.length === 0 ? (
+      <p className="text-sm text-muted-foreground">
+        No pricing rules found.
+      </p>
+    ) : (
+      <div className="space-y-3">
+        {pricingRules.map((rule) => (
+          <div key={rule.id} className="border rounded-md p-3 space-y-1">
+            <p><strong>Type:</strong> {rule.type}</p>
+            <p><strong>Target:</strong> {rule.targetId}</p>
+            <p><strong>Demand Increase:</strong> {rule.demandIncreasePercent}%</p>
+            <p><strong>Seasonal Increase:</strong> {rule.seasonalIncreasePercent}%</p>
+            <p><strong>Reason:</strong> {rule.reason}</p>
+            <p><strong>Status:</strong> {rule.active ? "Active" : "Inactive"}</p>
+            
+<Button
+  type="button"
+  variant={rule.active ? "destructive" : "default"}
+  onClick={() => handleTogglePricingRule(rule)}
+  disabled={pricingLoading}
+>
+  {rule.active ? "Deactivate Rule" : "Activate Rule"}
+</Button>
+
+          </div>
+        ))}
+      </div>
+    )}
+  </CardContent>
+</Card>
+<Card>
+  <CardHeader>
+    <CardTitle>Price History</CardTitle>
+    <CardDescription>
+      View previous price changes for a flight or hotel.
+    </CardDescription>
+  </CardHeader>
+
+  <CardContent className="space-y-4">
+    <div className="space-y-2">
+      <Label>Type</Label>
+      <select
+        className="w-full border rounded-md p-2"
+        value={historyType}
+        onChange={(e) => setHistoryType(e.target.value)}
+      >
+        <option value="FLIGHT">Flight</option>
+        <option value="HOTEL">Hotel</option>
+      </select>
+    </div>
+
+    <div className="space-y-2">
+      <Label>Flight / Hotel ID</Label>
+      <Input
+        value={historyTargetId}
+        onChange={(e) => setHistoryTargetId(e.target.value)}
+        placeholder="Enter Flight or Hotel ID"
+      />
+    </div>
+
+    <Button onClick={fetchPriceHistory}>
+      View Price History
+    </Button>
+
+    {priceHistory.length > 0 && (
+      <div className="space-y-3">
+        {priceHistory.map((entry) => (
+          <div key={entry.id} className="border rounded-md p-3 space-y-1">
+            <p><strong>Base Price:</strong> ₹{entry.basePrice}</p>
+            <p><strong>Dynamic Price:</strong> ₹{entry.dynamicPrice}</p>
+            <p><strong>Increase:</strong> {entry.increasePercent}%</p>
+            <p><strong>Reason:</strong> {entry.reason}</p>
+            <p>
+              <strong>Updated At:</strong>{" "}
+              {entry.updatedAt
+                ? new Date(entry.updatedAt).toLocaleString()
+                : "N/A"}
+            </p>
+          </div>
+        ))}
+      </div>
+    )}
+
+    {priceHistory.length === 0 && (
+      <p className="text-sm text-muted-foreground">
+        No price history loaded yet.
+      </p>
+    )}
+  </CardContent>
+</Card>
+</TabsContent>
         <TabsContent value="users">
           <Card>
             <CardHeader>
@@ -500,6 +806,187 @@ export default function AdminDashboard() {
             </CardHeader>
             <CardContent>
               <UserSearch />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Task 3: Admin Refunds and Cancellations Management */}
+        <TabsContent value="refunds" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
+                <div>
+                  <CardTitle>Refund & Cancellation Requests</CardTitle>
+                  <CardDescription>
+                    Review customer cancellations, examine policies applied, and process refunds.
+                  </CardDescription>
+                </div>
+                <div className="flex items-center space-x-3">
+                  <select
+                    className="border rounded-md px-3 py-1.5 text-sm bg-white"
+                    value={adminRefundFilter}
+                    onChange={(e) => setAdminRefundFilter(e.target.value)}
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="PENDING">Pending Only</option>
+                    <option value="PROCESSED">Processed Only</option>
+                    <option value="COMPLETED">Completed Only</option>
+                  </select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fetchAdminRefunds()}
+                    disabled={adminRefundLoading}
+                  >
+                    {adminRefundLoading ? "Loading..." : "Refresh"}
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {/* Metric stats */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div className="p-3 bg-gray-50 border rounded-lg">
+                  <p className="text-xs text-gray-500 font-medium">Total Requests</p>
+                  <p className="text-2xl font-bold text-gray-800">{adminRefunds.length}</p>
+                </div>
+                <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+                  <p className="text-xs text-yellow-700 font-medium">Pending Action</p>
+                  <p className="text-2xl font-bold text-yellow-800">
+                    {adminRefunds.filter((r) => r.status === "PENDING").length}
+                  </p>
+                </div>
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                  <p className="text-xs text-blue-700 font-medium">Processed</p>
+                  <p className="text-2xl font-bold text-blue-800">
+                    {adminRefunds.filter((r) => r.status === "PROCESSED").length}
+                  </p>
+                </div>
+                <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
+                  <p className="text-xs text-green-700 font-medium">Completed</p>
+                  <p className="text-2xl font-bold text-green-800">
+                    {adminRefunds.filter((r) => r.status === "COMPLETED").length}
+                  </p>
+                </div>
+              </div>
+
+              {adminRefundLoading ? (
+                <p className="text-center py-8 text-gray-500">Loading refund records...</p>
+              ) : adminRefunds.length === 0 ? (
+                <p className="text-center py-8 text-gray-500">No refund requests found for this filter.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Reference</TableHead>
+                        <TableHead>Customer</TableHead>
+                        <TableHead>Booking</TableHead>
+                        <TableHead>Amounts</TableHead>
+                        <TableHead>Reason & Policy</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {adminRefunds.map((refund) => (
+                        <TableRow key={refund.id}>
+                          <TableCell className="font-mono text-xs font-bold">
+                            {refund.refundReference}
+                            <div className="text-[10px] text-gray-400 font-normal">
+                              {refund.cancellationDate ? new Date(refund.cancellationDate).toLocaleDateString() : ""}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <p className="text-xs font-semibold text-gray-900">{refund.userName || "N/A"}</p>
+                            <p className="text-[11px] text-gray-500">{refund.userEmail}</p>
+                          </TableCell>
+                          <TableCell>
+                            <span className="inline-block text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 mb-1">
+                              {refund.bookingType}
+                            </span>
+                            <p className="text-xs text-gray-600 font-mono">{refund.bookingReference}</p>
+                          </TableCell>
+                          <TableCell>
+                            <p className="text-xs font-bold text-green-700">
+                              ₹{Number(refund.refundAmount || 0).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[10px] text-gray-500">
+                              Paid: ₹{Number(refund.originalAmount || 0).toLocaleString("en-IN")} | Fee: ₹{Number(refund.cancellationFee || 0).toLocaleString("en-IN")}
+                            </p>
+                          </TableCell>
+                          <TableCell>
+                            <p className="text-xs text-gray-800 font-medium">{refund.reason}</p>
+                            <p className="text-[10px] text-blue-700">{refund.policyApplied}</p>
+                          </TableCell>
+                          <TableCell>
+                            {refund.status === "COMPLETED" && (
+                              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">
+                                Completed
+                              </span>
+                            )}
+                            {refund.status === "PROCESSED" && (
+                              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                                Processed
+                              </span>
+                            )}
+                            {refund.status === "PENDING" && (
+                              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-yellow-100 text-yellow-800">
+                                Pending
+                              </span>
+                            )}
+                            {refund.status === "REJECTED" && (
+                              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-800">
+                                Rejected
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1">
+                              {refund.status === "PENDING" && (
+                                <Button
+                                  size="sm"
+                                  className="h-7 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                                  onClick={() => handleUpdateRefundStatus(refund.id, "PROCESSED")}
+                                >
+                                  Process
+                                </Button>
+                              )}
+                              {refund.status === "PROCESSED" && (
+                                <Button
+                                  size="sm"
+                                  className="h-7 text-xs bg-green-600 hover:bg-green-700 text-white"
+                                  onClick={() => handleUpdateRefundStatus(refund.id, "COMPLETED")}
+                                >
+                                  Complete
+                                </Button>
+                              )}
+                              {refund.status === "COMPLETED" && (
+                                <span className="text-xs text-gray-400 font-medium">Settled</span>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Task 5: Review Moderation */}
+        <TabsContent value="moderation">
+          <Card>
+            <CardHeader>
+              <CardTitle>Review Moderation Queue</CardTitle>
+              <CardDescription>
+                Moderate reviews flagged by users for inappropriate or abusive content.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <AdminReviewsModeration />
             </CardContent>
           </Card>
         </TabsContent>

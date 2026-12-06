@@ -11,7 +11,16 @@ public class Hotel {
     private double pricePerNight;
     private int availableRooms;
     private String amenities;
+    private java.util.List<HotelRoomType> roomTypes = new java.util.ArrayList<>();
     // Getters and Setters
+
+    public java.util.List<HotelRoomType> getRoomTypes() {
+        return roomTypes;
+    }
+
+    public void setRoomTypes(java.util.List<HotelRoomType> roomTypes) {
+        this.roomTypes = roomTypes;
+    }
     public String getId() {
         return _id;
     }

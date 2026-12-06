@@ -203,16 +203,21 @@ import { signup, login } from "../api";
 import { setUser } from "@/store";
 import { useDispatch } from "react-redux";
 const SignupDialog = ({trigger}:any) => {
-  const [isSignup, setIsSignup] = useState(true);
+  const [isSignup, setIsSignup] = useState(false);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [open, setopem] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const dispatch = useDispatch();
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg("");
+    setSubmitting(true);
     if (isSignup) {
       try {
         const signin = await signup(
@@ -222,18 +227,39 @@ const SignupDialog = ({trigger}:any) => {
           phoneNumber,
           password
         );
+        if (!signin || !signin.id) {
+          setErrorMsg("Unable to create account. Please verify your details.");
+          return;
+        }
         dispatch(setUser(signin));
-      } catch (error) {
-        console.log(error);
+        setopem(false);
+        clearform();
+      } catch (error: any) {
+        setErrorMsg(
+          error?.response?.data?.message ||
+            error?.message ||
+            "Signup failed. Email may already be registered."
+        );
+      } finally {
+        setSubmitting(false);
       }
     } else {
       try {
         const data = await login(email, password);
+        if (!data || !data.id) {
+          setErrorMsg("Invalid email or password. Please try again.");
+          return;
+        }
         dispatch(setUser(data));
         setopem(false);
         clearform();
-      } catch (error) {
-        console.log(error);
+      } catch (error: any) {
+        setErrorMsg(
+          error?.response?.data?.message ||
+            "Login failed. Please check your credentials."
+        );
+      } finally {
+        setSubmitting(false);
       }
     }
   };
@@ -315,12 +341,21 @@ const SignupDialog = ({trigger}:any) => {
               />
             </div>
           )}
+          {errorMsg && (
+            <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+              {errorMsg}
+            </div>
+          )}
           <Button
             type="submit"
-            className="w-full bg-blue-600 text-white"
-            variant="outline"
+            disabled={submitting}
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold"
           >
-            {isSignup ? "Sign Up" : "Login"}
+            {submitting
+              ? "Please wait..."
+              : isSignup
+              ? "Create Account"
+              : "Login"}
           </Button>
         </form>
         <div className="text-center text-sm">
@@ -328,9 +363,13 @@ const SignupDialog = ({trigger}:any) => {
             <>
               Already have an account?{" "}
               <Button
+                type="button"
                 variant="link"
                 className="p-0 text-blue-600"
-                onClick={() => setIsSignup(false)}
+                onClick={() => {
+                  setIsSignup(false);
+                  setErrorMsg("");
+                }}
               >
                 Login
               </Button>
@@ -339,9 +378,13 @@ const SignupDialog = ({trigger}:any) => {
             <>
               Don't have an account?{" "}
               <Button
+                type="button"
                 variant="link"
                 className="p-0 text-blue-600"
-                onClick={() => setIsSignup(true)}
+                onClick={() => {
+                  setIsSignup(true);
+                  setErrorMsg("");
+                }}
               >
                 Sign Up
               </Button>

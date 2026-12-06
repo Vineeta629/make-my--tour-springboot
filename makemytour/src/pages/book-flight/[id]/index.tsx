@@ -14,8 +14,13 @@ import {
   Info,
   ArrowRight,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { getflight, handleflightbooking } from "@/api";
+import { useEffect, useRef, useState } from "react";
+import {
+  getflight,
+  handleflightbooking,
+  createPriceFreeze,
+  getPriceFreeze,
+} from "@/api";
 import { useDispatch, useSelector } from "react-redux";
 interface Flight {
   id: string; // Unique identifier for the flight
@@ -41,30 +46,69 @@ import { Users, Ticket } from "lucide-react";
 import SignupDialog from "@/components/SignupDialog";
 import Loader from "@/components/Loader";
 import { setUser } from "@/store";
+import FlightSeatMap from "@/components/FlightSeatMap";
+import ReviewsSection from "@/components/ReviewsSection";
 const BookFlightPage = () => {
   const router = useRouter();
-  const { id } = router.query;
+  const { id, passengers } = router.query;
   const [flights, setFlights] = useState<Flight[]>([]);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
+  const lastSyncedQueryRef = useRef<string>("");
   const [open, setopem] = useState(false);
   const user = useSelector((state: any) => state.user.user);
+  const [priceFreeze, setPriceFreeze] = useState<any>(null);
+  const [freezeLoading, setFreezeLoading] = useState(false);
+  const [selectedSeats, setSelectedSeats] = useState<string[]>([]);
+  const [seatSurcharge, setSeatSurcharge] = useState(0);
+  const [bookingInProgress, setBookingInProgress] = useState(false);
+  const [selectedPromoCode, setSelectedPromoCode] = useState("");
   const dispatch = useDispatch();
   useEffect(() => {
-    const fetchFlights = async () => {
-      try {
-        const data = await getflight();
-        const filteredData = data.filter((flight: any) => flight.id === id);
-        setFlights(filteredData);
-        console.log(filteredData);
-      } catch (error) {
-        console.error("Error fetching flights:", error);
-      } finally {
-        setLoading(false);
+  if (!id) return;
+
+  const fetchFlights = async () => {
+    try {
+      const data = await getflight();
+      const filteredData = data.filter((flight: any) => flight.id === id);
+
+      setFlights(filteredData);
+
+      // Check existing price freeze
+      if (user?.id && filteredData.length > 0) {
+        const freeze = await getPriceFreeze(
+          user.id,
+          "FLIGHT",
+          filteredData[0].id
+        );
+
+        setPriceFreeze(freeze?.lockedPrice != null ? freeze : null);
+      } else {
+        setPriceFreeze(null);
       }
-    };
-    fetchFlights();
-  }, [id, user]);
+    } catch (error) {
+      console.error("Error fetching flights or price freeze:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  fetchFlights();
+}, [id, user?.id]);
+
+  useEffect(() => {
+    if (!router.isReady || flights.length === 0) return;
+    const raw = Array.isArray(passengers) ? passengers[0] : passengers;
+    const queryKey = `${id ?? ""}:${raw ?? ""}`;
+    if (lastSyncedQueryRef.current === queryKey) return;
+    lastSyncedQueryRef.current = queryKey;
+
+    const parsed = Number.parseInt(String(raw || "1"), 10);
+    if (!isNaN(parsed) && parsed >= 1) {
+      const maxSeats = Math.max(1, flights[0].availableSeats || 1);
+      setQuantity(Math.min(parsed, maxSeats));
+    }
+  }, [router.isReady, id, passengers, flights]);
 
   if (loading) {
     return <Loader />;
@@ -72,6 +116,41 @@ const BookFlightPage = () => {
   if (flights.length === 0) {
     return <div>No flight data available for this ID.</div>;
   }
+  const handleFreezePrice = async () => {
+  if (!user?.id) {
+    alert("Please log in to freeze the price.");
+    return;
+  }
+
+  if (!flight?.id) {
+    alert("Flight details are not available.");
+    return;
+  }
+
+  try {
+    setFreezeLoading(true);
+
+    const freeze = await createPriceFreeze(
+      user.id,
+      "FLIGHT",
+      flight.id,
+      flight.price,
+      15
+    );
+
+    setPriceFreeze(freeze);
+    alert("Flight price frozen for 15 minutes!");
+  } catch (error: any) {
+    console.error("Price freeze error:", error);
+
+    alert(
+      error?.response?.data?.message ||
+      "Unable to freeze price. Please try again."
+    );
+  } finally {
+    setFreezeLoading(false);
+  }
+};
   const flight = flights[0];
   const flightDetails = {
     from: "Bengaluru",
@@ -158,32 +237,51 @@ const BookFlightPage = () => {
     );
   };
 
-  const totalPrice = flight?.price * quantity;
-  const totalTaxes = fareSummary?.taxes * quantity;
-  const totalOtherServices = fareSummary?.otherServices * quantity;
-  const totalDiscounts = fareSummary?.discounts * quantity;
-  const grandTotal =
-    totalPrice + totalTaxes + totalOtherServices - totalDiscounts;
+  const effectivePrice = priceFreeze?.lockedPrice ?? flight?.price;
+  const totalPrice = (effectivePrice ?? 0) * quantity;
+  const totalTaxes = (fareSummary?.taxes ?? 0) * quantity;
+  const totalOtherServices = (fareSummary?.otherServices ?? 0) * quantity;
+  const promoDiscount =
+    promoOffers.find((p) => p.code === selectedPromoCode)?.amount || 0;
+  const totalDiscounts = Math.abs(fareSummary?.discounts ?? 0) * quantity + promoDiscount;
+  const grandTotal = Math.max(
+    0,
+    totalPrice + totalTaxes + totalOtherServices - totalDiscounts + seatSurcharge
+  );
 
   const handlebooking = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user?.id) {
+      alert("Please log in to continue booking.");
+      return;
+    }
+    if (!flight?.id) {
+      alert("Flight details not found. Please refresh and try again.");
+      return;
+    }
     try {
+      setBookingInProgress(true);
       const data = await handleflightbooking(
-        user?.id,
-        flight?.id,
+        user.id,
+        flight.id,
         quantity,
-        grandTotal
+        grandTotal,
+        selectedSeats,
+        Boolean(priceFreeze?.lockedPrice != null)
       );
       const updateuser = {
         ...user,
-        bookings: [...user.bookings, data],
+        bookings: [...(user.bookings || []), data],
       };
       dispatch(setUser(updateuser));
       setopem(false);
       setQuantity(1);
       router.push("/profile");
-    } catch (error) {
-      console.log(error);
+    } catch (error: any) {
+      console.error("Flight booking failed:", error);
+      alert(typeof error === "string" ? error : error?.message || "Flight booking failed");
+    } finally {
+      setBookingInProgress(false);
     }
   };
   const BookingContent = () => (
@@ -253,6 +351,18 @@ const BookFlightPage = () => {
               onChange={handleQuantityChange}
             />
           </div>
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="selectedSeats" className="flex items-center">
+              <Plane className="w-4 h-4 mr-2" />
+              Assigned Seat(s)
+            </Label>
+            <Input
+              id="selectedSeats"
+              value={selectedSeats.length > 0 ? selectedSeats.join(", ") : "Standard Open Seating"}
+              readOnly
+              className="bg-gray-50 font-semibold"
+            />
+          </div>
         </div>
         <div className="bg-gray-100 rounded-lg p-4">
           <h3 className="text-lg font-bold mb-4 flex items-center">
@@ -266,6 +376,12 @@ const BookFlightPage = () => {
                 ₹ {totalPrice.toLocaleString()}
               </span>
             </div>
+            {seatSurcharge > 0 && (
+              <div className="flex justify-between items-center text-purple-700">
+                <span className="font-medium">Premium Seat Surcharge</span>
+                <span className="font-semibold">+ ₹ {seatSurcharge.toLocaleString()}</span>
+              </div>
+            )}
             <div className="flex justify-between items-center">
               <span className="text-gray-600">Taxes and Surcharges</span>
               <span className="font-medium">
@@ -295,8 +411,8 @@ const BookFlightPage = () => {
           </div>
         </div>
       </div>
-      <Button className="w-full mt-4" onClick={handlebooking}>
-        Proceed to Payment
+      <Button className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5" onClick={handlebooking} disabled={bookingInProgress}>
+        {bookingInProgress ? "Processing Booking..." : "Proceed to Payment"}
       </Button>
     </DialogContent>
   );
@@ -396,6 +512,20 @@ const BookFlightPage = () => {
               </div>
             </div>
 
+            {/* Task 4: Interactive Seat Selection */}
+            {flight?.id && (
+              <FlightSeatMap
+                flightId={flight.id}
+                ticketQuantity={quantity}
+                selectedSeats={selectedSeats}
+                onSeatsChange={(seats, surcharge) => {
+                  setSelectedSeats(seats);
+                  setSeatSurcharge(surcharge);
+                }}
+                preferredSeatType={user?.preferences?.seatPreference}
+              />
+            )}
+
             {/* Cancellation Policy */}
             <div className="bg-white rounded-xl shadow-sm p-6">
               <div className="flex justify-between items-center mb-6">
@@ -481,6 +611,15 @@ const BookFlightPage = () => {
                 ))}
               </div>
             </div>
+
+            {/* Task 5: Reviews and Ratings */}
+            {flight?.id && (
+              <ReviewsSection
+                targetType="FLIGHT"
+                targetId={flight.id}
+                targetName={flight.flightName}
+              />
+            )}
           </div>
 
           {/* Fare Summary */}
@@ -491,8 +630,16 @@ const BookFlightPage = () => {
                 Fare Summary
               </h2>
               <div className="space-y-2">
+                <div className="flex justify-between items-center text-sm text-gray-600 pb-1 border-b border-gray-100">
+                  <span>Passengers</span>
+                  <span className="font-semibold text-gray-900">
+                    {quantity} Traveler{quantity > 1 ? "s" : ""}
+                  </span>
+                </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-600">Base Fare</span>
+                  <span className="text-gray-600">
+                    Base Fare ({quantity} × ₹{Number(effectivePrice ?? 0).toLocaleString()})
+                  </span>
                   <span className="font-medium">
                     ₹ {totalPrice.toLocaleString()}
                   </span>
@@ -509,6 +656,12 @@ const BookFlightPage = () => {
                     ₹ {totalOtherServices.toLocaleString()}
                   </span>
                 </div>
+                {seatSurcharge > 0 && (
+                  <div className="flex justify-between items-center text-purple-700">
+                    <span className="font-medium">Seat Surcharge ({selectedSeats.join(", ")})</span>
+                    <span className="font-semibold">+ ₹ {seatSurcharge.toLocaleString()}</span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center text-green-600">
                   <span className="font-medium">Discounts</span>
                   <span className="font-medium">
@@ -524,6 +677,32 @@ const BookFlightPage = () => {
                   </div>
                 </div>
               </div>
+              <div className="mt-4 mb-4 border border-blue-200 rounded-lg p-4">
+  <h3 className="font-semibold text-blue-700">
+    <span className="mr-2">🔒</span>
+    Lock This Flight Price
+  </h3>
+
+  {priceFreeze ? (
+    <p className="text-sm text-green-600 mt-2">
+      Price locked at ₹ {priceFreeze.lockedPrice.toLocaleString()}
+    </p>
+  ) : (
+    <>
+      <p className="text-sm text-gray-600 mt-2">
+        Freeze the current price for 15 minutes.
+      </p>
+
+      <Button
+        className="w-full mt-3 bg-blue-600 text-white"
+        onClick={handleFreezePrice}
+        disabled={freezeLoading}
+      >
+        {freezeLoading ? "Freezing Price..." : "Freeze Price for 15 Minutes"}
+      </Button>
+    </>
+  )}
+</div>
               <Dialog open={open} onOpenChange={setopem}>
                 <DialogTrigger asChild>
                   <Button className="w-full bg-red-600 text-white">
@@ -548,43 +727,60 @@ const BookFlightPage = () => {
               </Dialog>
               {/* Promo Codes */}
               <div className="mt-8">
-                <div className="bg-[#FFF8E7] p-6 rounded-xl">
-                  <h3 className="font-bold mb-4 flex items-center">
-                    <Gift className="w-5 h-5 mr-2 text-yellow-600" />
-                    PROMO CODES
-                  </h3>
+                <div className="bg-[#FFF8E7] p-6 rounded-xl border border-amber-100">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="font-bold flex items-center text-gray-900">
+                      <Gift className="w-5 h-5 mr-2 text-yellow-600" />
+                      PROMO CODES
+                    </h3>
+                    {selectedPromoCode && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPromoCode("")}
+                        className="text-xs font-medium text-blue-600 hover:underline"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                   <div className="relative mb-4">
                     <input
                       type="text"
-                      placeholder="Enter promo code here"
-                      className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-colors"
+                      value={selectedPromoCode}
+                      onChange={(e) => setSelectedPromoCode(e.target.value.toUpperCase())}
+                      placeholder="Enter promo code (e.g. MMTSECURE)"
+                      className="w-full px-4 py-2.5 text-sm bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-colors"
                     />
                   </div>
-                  {promoOffers.map((offer, index) => (
-                    <div
-                      key={index}
-                      className="bg-white p-4 rounded-lg mb-3 shadow-sm"
-                    >
-                      <div className="flex items-start gap-3">
-                        <input
-                          type="radio"
-                          name="promo"
-                          className="mt-1.5 h-4 w-4 text-red-600 focus:ring-red-500"
-                        />
-                        <div>
-                          <div className="font-semibold text-red-600">
-                            {offer.code}
+                  {promoOffers.map((offer, index) => {
+                    const isChecked = selectedPromoCode === offer.code;
+                    return (
+                      <label
+                        key={index}
+                        className={`block bg-white p-4 rounded-lg mb-3 shadow-xs border cursor-pointer transition-colors ${
+                          isChecked ? "border-red-500 bg-red-50/30" : "border-transparent"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <input
+                            type="radio"
+                            name="promo"
+                            checked={isChecked}
+                            onChange={() => setSelectedPromoCode(offer.code)}
+                            className="mt-1 h-4 w-4 text-red-600 focus:ring-red-500"
+                          />
+                          <div>
+                            <div className="font-semibold text-red-600 text-sm">
+                              {offer.code} (Save ₹{offer.amount})
+                            </div>
+                            <p className="text-xs text-gray-600 mt-1">
+                              {offer.description}
+                            </p>
                           </div>
-                          <p className="text-sm text-gray-600 mt-1">
-                            {offer.description}
-                          </p>
-                          <button className="text-blue-600 text-sm font-medium mt-2 hover:text-blue-700">
-                            Terms & Conditions
-                          </button>
                         </div>
-                      </div>
-                    </div>
-                  ))}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
             </div>

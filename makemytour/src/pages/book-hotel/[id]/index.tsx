@@ -15,7 +15,13 @@ import {
   Home,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { gethotel, handlehotelbooking } from "@/api";
+import {
+  gethotel,
+  handlehotelbooking,
+  createPriceFreeze,
+  getPriceFreeze,
+  getReviewSummary,
+} from "@/api";
 interface Hotel {
   id: string; // Unique identifier for the hotel
   hotelName: string; // Name of the hotel
@@ -38,6 +44,8 @@ import { useDispatch, useSelector } from "react-redux";
 import SignupDialog from "@/components/SignupDialog";
 import Loader from "@/components/Loader";
 import { setUser } from "@/store";
+import HotelRoomGrid, { RoomTypeItem } from "@/components/HotelRoomGrid";
+import ReviewsSection from "@/components/ReviewsSection";
 const BookHotelPage = () => {
   const [quantity, setQuantity] = useState(1);
   const router = useRouter();
@@ -46,24 +54,79 @@ const BookHotelPage = () => {
   const [loading, setLoading] = useState(true);
   const user = useSelector((state: any) => state.user.user);
   const [open, setopem] = useState(false);
+  const [priceFreeze, setPriceFreeze] = useState<any>(null);
+  const [freezeLoading, setFreezeLoading] = useState(false);
+  const [selectedRoomType, setSelectedRoomType] = useState<RoomTypeItem | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<{ averageRating: number; totalCount: number }>({
+    averageRating: 0,
+    totalCount: 0,
+  });
+  const [bookingInProgress, setBookingInProgress] = useState(false);
   const dispatch = useDispatch();
   useEffect(() => {
-    const fetchhotels = async () => {
-      try {
-        const data = await gethotel();
-        const filteredData = data.filter((hotel: any) => hotel.id === id);
-        sethotels(filteredData);
-      } catch (error) {
-        console.error("Error fetching flights:", error);
-      } finally {
-        setLoading(false);
+  if (!id) return;
+
+  const fetchhotels = async () => {
+    try {
+      const data = await gethotel();
+
+      const filteredData = data.filter(
+        (hotel: any) => hotel.id === id
+      );
+
+      sethotels(filteredData);
+
+      if (filteredData.length > 0) {
+        const revSum = await getReviewSummary("HOTEL", filteredData[0].id).catch(() => null);
+        if (revSum) {
+          setReviewSummary({
+            averageRating: revSum.averageRating || 0,
+            totalCount: revSum.totalCount || 0,
+          });
+        }
       }
-    };
-    fetchhotels();
-  }, []);
+
+      if (user?.id && filteredData.length > 0) {
+        const freeze = await getPriceFreeze(
+          user.id,
+          "HOTEL",
+          filteredData[0].id
+        );
+
+        setPriceFreeze(freeze?.lockedPrice != null ? freeze : null);
+      } else {
+        setPriceFreeze(null);
+      }
+    } catch (error) {
+      console.error(
+        "Error fetching hotels or price freeze:",
+        error
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  fetchhotels();
+}, [id, user?.id]);
 
   if (loading) {
     return <Loader />;
+  }
+  if (!hotels || hotels.length === 0) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+        <div className="bg-white rounded-xl border border-gray-200 p-8 text-center max-w-md shadow-sm">
+          <h2 className="text-xl font-bold text-gray-900 mb-2">Hotel Not Found</h2>
+          <p className="text-sm text-gray-600 mb-4">
+            No hotel data is available for the requested ID.
+          </p>
+          <Button onClick={() => router.push("/")} className="bg-blue-600 text-white">
+            Back to Home
+          </Button>
+        </div>
+      </div>
+    );
   }
   const hotel = hotels[0];
   const hotelData = {
@@ -103,41 +166,95 @@ const BookHotelPage = () => {
       text: "Very Good",
     },
   };
+  const maxRoomsAllowed = selectedRoomType
+    ? Math.min(hotel.availableRooms, Math.max(1, selectedRoomType.availableCount))
+    : hotel.availableRooms;
+
   const handleQuantityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
     const value = Number.parseInt(e.target.value);
     setQuantity(
-      isNaN(value) ? 1 : Math.max(1, Math.min(value, hotel.availableRooms))
+      isNaN(value) ? 1 : Math.max(1, Math.min(value, maxRoomsAllowed))
     );
   };
 
-  const totalPrice = hotel?.pricePerNight * quantity;
+  const effectivePrice = priceFreeze?.lockedPrice ?? hotel?.pricePerNight;
+  const roomUpgradeDifferential = (selectedRoomType?.priceDifference || 0) * quantity;
+  const totalPrice = (effectivePrice ?? 0) * quantity;
+
   const totalTaxes = hotelData?.room.taxes * quantity;
-  const totalDiscounts = hotelData?.room.discountedPrice * quantity;
-  const grandTotal = totalPrice + totalTaxes - totalDiscounts;
+  const totalDiscounts = 0;
+  const grandTotal = Math.max(0, totalPrice + totalTaxes - totalDiscounts + roomUpgradeDifferential);
+  const handleFreezePrice = async () => {
+  if (!user?.id) {
+    alert("Please log in to freeze the price.");
+    return;
+  }
+
+  if (!hotel?.id) {
+    alert("Hotel details are not available.");
+    return;
+  }
+
+  try {
+    setFreezeLoading(true);
+
+    const freeze = await createPriceFreeze(
+      user.id,
+      "HOTEL",
+      hotel.id,
+      hotel.pricePerNight,
+      15
+    );
+
+    setPriceFreeze(freeze);
+    alert("Hotel price frozen for 15 minutes!");
+  } catch (error: any) {
+    console.error("Hotel price freeze error:", error);
+    alert(
+      error?.response?.data?.message ||
+      "Unable to freeze hotel price. Please try again."
+    );
+  } finally {
+    setFreezeLoading(false);
+  }
+};
   const handlebooking = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user?.id) {
+      alert("Please log in to continue booking.");
+      return;
+    }
+    if (!hotel?.id) {
+      alert("Hotel details not found. Please refresh and try again.");
+      return;
+    }
     try {
+      setBookingInProgress(true);
       const data = await handlehotelbooking(
-        user?.id,
-        hotel?.id,
+        user.id,
+        hotel.id,
         quantity,
-        grandTotal
+        grandTotal,
+        selectedRoomType?.typeId || "STD"
       );
       const updateuser = {
         ...user,
-        bookings: [...user.bookings, data],
+        bookings: [...(user.bookings || []), data],
       };
       dispatch(setUser(updateuser));
       setopem(false);
       setQuantity(1);
       router.push("/profile");
-    } catch (error) {
-      console.log(error);
+    } catch (error: any) {
+      console.error("Hotel booking failed:", error);
+      alert(typeof error === "string" ? error : error?.message || "Hotel booking failed");
+    } finally {
+      setBookingInProgress(false);
     }
   };
   const HotelContent = () => (
-    <DialogContent className="sm:max-w-[600px] bg-white">
+    <DialogContent className="sm:max-w-[600px] bg-white max-h-[90vh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle className="text-2xl font-bold flex items-center">
           <Home className="w-6 h-6 mr-2" />
@@ -200,6 +317,18 @@ const BookHotelPage = () => {
               onChange={handleQuantityChange}
             />
           </div>
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="roomType" className="flex items-center">
+              <Home className="w-4 h-4 mr-2" />
+              Selected Room Category
+            </Label>
+            <Input
+              id="roomType"
+              value={selectedRoomType ? `${selectedRoomType.typeName} (${selectedRoomType.capacity})` : "Standard Room"}
+              readOnly
+              className="bg-gray-50 font-semibold"
+            />
+          </div>
         </div>
         <div className="bg-gray-100 rounded-lg p-4">
           <h3 className="text-lg font-bold mb-4 flex items-center">
@@ -213,6 +342,12 @@ const BookHotelPage = () => {
                 ₹ {totalPrice.toLocaleString()}
               </span>
             </div>
+            {roomUpgradeDifferential > 0 && (
+              <div className="flex justify-between items-center text-purple-700">
+                <span className="font-medium">Room Upgrade ({selectedRoomType?.typeName})</span>
+                <span className="font-semibold">+ ₹ {roomUpgradeDifferential.toLocaleString()}</span>
+              </div>
+            )}
             <div className="flex justify-between items-center">
               <span className="text-gray-600">Taxes and Extracharges</span>
               <span className="font-medium">
@@ -236,7 +371,37 @@ const BookHotelPage = () => {
           </div>
         </div>
       </div>
-      <Button className="w-full mt-4" onClick={handlebooking}>Proceed to Payment</Button>
+      <div className="mt-4 mb-4 border border-blue-200 rounded-lg p-4">
+  <h3 className="font-semibold text-blue-700">
+    🔒 Lock This Hotel Price
+  </h3>
+
+  {priceFreeze ? (
+    <p className="text-sm text-green-600 mt-2">
+      Price locked at ₹{" "}
+      {priceFreeze.lockedPrice.toLocaleString("en-IN")}
+    </p>
+  ) : (
+    <>
+      <p className="text-sm text-gray-600 mt-2">
+        Freeze the current hotel price for 15 minutes.
+      </p>
+
+      <Button
+        className="w-full mt-3 bg-blue-600 text-white"
+        onClick={handleFreezePrice}
+        disabled={freezeLoading}
+      >
+        {freezeLoading
+          ? "Freezing Price..."
+          : "Freeze Price for 15 Minutes"}
+      </Button>
+    </>
+  )}
+</div>
+      <Button className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5" onClick={handlebooking} disabled={bookingInProgress}>
+        {bookingInProgress ? "Processing Booking..." : "Proceed to Payment"}
+      </Button>
     </DialogContent>
   );
   return (
@@ -320,10 +485,12 @@ const BookHotelPage = () => {
             </div>
 
             {/* Description */}
-            <p className="text-gray-600 mb-6">
-              {hotelData.description}
-              <button className="text-blue-500 ml-2">Read more</button>
-            </p>
+            <div className="bg-white rounded-xl border border-gray-200 p-5 mb-6">
+              <h2 className="text-base font-bold text-gray-900 mb-2">About {hotel.hotelName}</h2>
+              <p className="text-sm text-gray-600 leading-relaxed">
+                Located in {hotel.location}, {hotel.hotelName} offers comfortable stays with curated hospitality and key amenities: {hotel.amenities || "Essential traveler facilities"}.
+              </p>
+            </div>
 
             {/* Amenities */}
             <div className="mb-8">
@@ -338,21 +505,52 @@ const BookHotelPage = () => {
                     <span>{amenity.name}</span>
                   </div>
                 ))}
-                <button className="text-blue-500">+ 31 Amenities</button>
               </div>
             </div>
+
+            {/* Task 4: Interactive Room Category Selection Grid */}
+            {hotel?.id && (
+              <div className="mb-8">
+                <HotelRoomGrid
+                  hotelId={hotel.id}
+                  selectedRoomTypeId={selectedRoomType?.typeId || ""}
+                  onSelectRoomType={(rt) => {
+                    setSelectedRoomType(rt);
+                    if (rt.availableCount > 0 && quantity > rt.availableCount) {
+                      setQuantity(rt.availableCount);
+                    }
+                  }}
+                  preferredRoomType={user?.preferences?.roomPreference}
+                />
+              </div>
+            )}
+
+            {/* Task 5: Reviews and Ratings */}
+            {hotel?.id && (
+              <div className="mb-8">
+                <ReviewsSection
+                  targetType="HOTEL"
+                  targetId={hotel.id}
+                  targetName={hotel.hotelName}
+                />
+              </div>
+            )}
           </div>
 
           {/* Booking Card */}
           <div className="lg:col-span-1">
             <div className="bg-white rounded-xl shadow-lg p-6">
-              <h3 className="text-xl font-semibold mb-4">
-                {hotelData.room.type}
-              </h3>
-              <p className="text-gray-600 mb-4">{hotelData.room.capacity}</p>
+              <div className="flex justify-between items-start mb-2">
+                <h3 className="text-xl font-semibold">
+                  {selectedRoomType ? selectedRoomType.typeName : hotelData.room.type}
+                </h3>
+              </div>
+              <p className="text-gray-600 mb-4">
+                {selectedRoomType ? selectedRoomType.capacity : hotelData.room.capacity}
+              </p>
 
               <ul className="space-y-3 mb-6">
-                {hotelData.room.features.map((feature, index) => (
+                {(selectedRoomType?.amenities?.length ? selectedRoomType.amenities : hotelData.room.features).map((feature, index) => (
                   <li key={index} className="flex items-start space-x-2">
                     <span className="text-gray-400">•</span>
                     <span className="text-gray-600">{feature}</span>
@@ -363,12 +561,23 @@ const BookHotelPage = () => {
                 {/* Price Per Night */}
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-gray-800 font-semibold">
-                    Price Per Night:
+                    Base Room Rate:
                   </span>
                   <span className="text-lg font-medium text-gray-800">
                     ₹ {totalPrice}
                   </span>
                 </div>
+
+                {roomUpgradeDifferential > 0 && (
+                  <div className="flex items-center justify-between mb-2 text-purple-700">
+                    <span className="font-semibold">
+                      Room Upgrade ({selectedRoomType?.typeName}):
+                    </span>
+                    <span className="text-base font-bold">
+                      + ₹ {roomUpgradeDifferential.toLocaleString()}
+                    </span>
+                  </div>
+                )}
 
                 {/* Available Rooms */}
                 <div className="flex items-center justify-between mb-4">
@@ -388,23 +597,19 @@ const BookHotelPage = () => {
                   <p className="text-gray-600">{hotel.amenities}</p>
                 </div>
               </div>
-              <div className="space-y-2 mb-6">
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-500 line-through">
-                    ₹ {totalPrice}
-                  </span>
-                  <span className="text-gray-500">Per Night:</span>
+              <div className="space-y-1.5 mb-6 border-t pt-4">
+                <div className="flex items-center justify-between text-xs text-gray-500">
+                  <span>Includes taxes &amp; fees</span>
+                  <span>₹ {totalTaxes.toLocaleString("en-IN")}</span>
                 </div>
-                <div className="flex items-center justify-between text-2xl font-bold">
-                  <span>₹ {grandTotal}</span>
-                  <span className="text-sm text-gray-500 font-normal">
-                    + ₹ {totalTaxes} taxes & fees
-                  </span>
+                <div className="flex items-center justify-between text-2xl font-bold text-gray-900">
+                  <span>Total</span>
+                  <span>₹ {grandTotal.toLocaleString("en-IN")}</span>
                 </div>
               </div>
               <Dialog open={open} onOpenChange={setopem}>
                 <DialogTrigger asChild>
-                  <button className="w-full bg-blue-500 text-white py-3 rounded-lg hover:bg-blue-600 transition-colors mb-3">
+                  <button className="w-full bg-blue-600 text-white font-semibold py-3 rounded-lg hover:bg-blue-700 transition-colors">
                     BOOK THIS NOW
                   </button>
                 </DialogTrigger>
@@ -424,43 +629,37 @@ const BookHotelPage = () => {
                   </DialogContent>
                 )}
               </Dialog>
-
-              <button className="w-full text-blue-500 text-center">
-                14 More Options
-              </button>
             </div>
 
             {/* Rating Card */}
-            <div className="bg-white rounded-xl shadow-lg p-6 mt-6">
-              <div className="flex items-center justify-between mb-4">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 mt-6">
+              <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-4">
-                  <div className="bg-blue-500 text-white text-2xl font-bold w-16 h-16 rounded-lg flex items-center justify-center">
-                    {hotelData.reviews.rating}
+                  <div className="bg-blue-600 text-white text-2xl font-bold w-14 h-14 rounded-lg flex items-center justify-center">
+                    {reviewSummary.averageRating > 0 ? reviewSummary.averageRating.toFixed(1) : "—"}
                   </div>
                   <div>
-                    <div className="font-semibold text-lg">
-                      {hotelData.reviews.text}
+                    <div className="font-semibold text-base text-gray-900">
+                      {reviewSummary.totalCount > 0 ? "Guest Rating" : "No Reviews Yet"}
                     </div>
-                    <div className="text-gray-500">
-                      ({hotelData.reviews.count} ratings)
+                    <div className="text-sm text-gray-500">
+                      ({reviewSummary.totalCount} verified review{reviewSummary.totalCount === 1 ? "" : "s"})
                     </div>
                   </div>
                 </div>
-                <a href="#" className="text-blue-500">
-                  All Reviews
-                </a>
               </div>
             </div>
 
             {/* Location Card */}
-            <div className="bg-white rounded-xl shadow-lg p-6 mt-6">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 mt-6">
               <div className="flex items-start justify-between">
                 <div>
-                  <h3 className="font-semibold text-lg mb-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">Location</span>
+                  <h3 className="font-semibold text-base text-gray-900 mt-0.5 flex items-center">
+                    <MapPin className="w-4 h-4 mr-1.5 text-red-500" />
                     {hotel.location}
                   </h3>
                 </div>
-                <button className="text-blue-500">See on Map</button>
               </div>
             </div>
           </div>

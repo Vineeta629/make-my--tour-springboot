@@ -46,10 +46,10 @@ const HotelList = ({ onSelect }: any) => {
         <TableBody>
           {hotel.length > 0 ? (
             hotel.map((hotel: any) => (
-              <TableRow key={hotel._id}>
+              <TableRow key={hotel.id || hotel._id}>
                 <TableCell>{hotel.hotelName}</TableCell>
                 <TableCell>{hotel.location}</TableCell>
-                <TableCell>${hotel.pricePerNight}</TableCell>
+                <TableCell>₹{Number(hotel.pricePerNight || 0).toLocaleString("en-IN")}</TableCell>
                 <TableCell>
                   <Button onClick={() => onSelect(hotel)}>Edit</Button>
                 </TableCell>

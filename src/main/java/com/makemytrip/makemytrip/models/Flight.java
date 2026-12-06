@@ -13,8 +13,17 @@ public class Flight {
     private String arrivalTime;
     private double price;
     private int availableSeats;
+    private java.util.List<FlightSeat> seats = new java.util.ArrayList<>();
 
     // Getters and Setters
+
+    public java.util.List<FlightSeat> getSeats() {
+        return seats;
+    }
+
+    public void setSeats(java.util.List<FlightSeat> seats) {
+        this.seats = seats;
+    }
 
     public String getId() {
         return _id;

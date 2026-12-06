@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import {
   FaFacebookF as Facebook,
   FaTwitter as Twitter,
@@ -7,7 +8,7 @@ import {
 } from "react-icons/fa";
 const Footer = () => {
   return (
-    <footer className="bg-black text-gray-300 pt-12 pb-8">
+    <footer className="bg-slate-950 text-gray-300 pt-12 pb-8 border-t border-slate-800">
 
       <div className="max-w-7xl mx-auto px-4">
         {/* Why MakeMyTour Section */}
@@ -86,22 +87,22 @@ const Footer = () => {
             </ul>
           </div>
           <div>
-            <h4 className="font-semibold mb-3">QUICK LINKS</h4>
+            <h4 className="font-semibold mb-3 text-white">QUICK LINKS</h4>
             <ul className="text-sm space-y-2">
               <li>
-                <a href="#" className="hover:text-white">
-                  COVID-19 Update
-                </a>
+                <Link href="/" className="hover:text-white transition-colors">
+                  Flights &amp; Hotels
+                </Link>
               </li>
               <li>
-                <a href="#" className="hover:text-white">
-                  Flight Schedule
-                </a>
+                <Link href="/flight-status" className="hover:text-white transition-colors">
+                  Live Flight Status
+                </Link>
               </li>
               <li>
-                <a href="#" className="hover:text-white">
-                  Train Schedule
-                </a>
+                <Link href="/profile" className="hover:text-white transition-colors">
+                  My Trips &amp; Refunds
+                </Link>
               </li>
             </ul>
           </div>
